@@ -138,6 +138,14 @@ def test_postmortem_citation_check():
     ("kubectl exec -it frontend -- sh", False),
     ("kubectl get pods", False),
     ("kubectl scale deployment --all --replicas=0", False),
+    ("kubectl scale deployment cartservice --replicas=1", True),
+    ("kubectl set env deployment/checkoutservice PAYMENT_SERVICE_ADDR=paymentservice:50051", True),
+    ("kubectl scale deployment --all=true --replicas=0", False),
+    ("kubectl scale deployment/cartservice --replicas=1 --context=prod", False),
+    ("kubectl scale deployment/cartservice --replicas=1 --kubeconfig=other.yaml", False),
+    ("kubectl scale deployment -l tier=web --replicas=0", False),
+    ("kubectl set env deployment/frontend --from=secret/db", False),
+    ("kubectl scale deployment/a deployment/b --replicas=0", False),
 ])
 def test_action_allow_list(cmd, allowed):
     ok, _, args = actions.check(cmd)
@@ -168,6 +176,15 @@ def test_diagnose_end_to_end_with_fake_gemini(monkeypatch):
     import evaluate
     s = evaluate.score_rootcite(res, {"service": "cartservice", "cause_type": "crash"})
     assert s["top1_service"] and s["top1_type"] and s["top_cause_verified"]
+
+
+def test_raw_logs_dump_gives_every_service_a_share(monkeypatch):
+    names = ["adservice", "cartservice", "frontend"]
+    monkeypatch.setattr(collector, "kubectl_json", lambda *a: {"items": [{"metadata": {"name": n}} for n in names]})
+    monkeypatch.setattr(collector, "kubectl", lambda *a, **k: "x" * 100000 if "deployment/adservice" in a else "cart down\n")
+    text = collector.raw_logs_dump(max_chars=60000)
+    assert all(f"===== {n} =====" in text for n in names)   # a chatty service cannot push out the rest
+    assert "cart down" in text and len(text) <= 60000
 
 
 def test_call_gemini_retries_timeout_and_counts_thinking(monkeypatch):

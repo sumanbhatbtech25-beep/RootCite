@@ -1,0 +1,3 @@
+[server]
+# Only this PC can open the dashboard; it can run approved kubectl changes.
+address = "localhost"

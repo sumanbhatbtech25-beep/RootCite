@@ -274,12 +274,14 @@ def raw_logs_dump(since: str | None = None, max_chars: int = 60000) -> str:
     """Unfiltered logs, used only by the baseline for comparison."""
     since = since or config.LOG_WINDOW
     out = []
-    for d in kubectl_json("get", "deployments").get("items", []):
+    deps = kubectl_json("get", "deployments").get("items", [])
+    share = max_chars // max(1, len(deps))  # equal share, so one chatty service cannot push out the rest
+    for d in deps:
         name = d["metadata"]["name"]
         try:
             raw = kubectl("logs", f"deployment/{name}", f"--since={since}", "--tail=200",
                           "--all-containers=true", timeout=30)
-            out.append(f"===== {name} =====\n{raw}")
+            out.append(f"===== {name} =====\n{raw[-share:]}")
         except KubeError as e:
             out.append(f"===== {name} ===== (no logs: {short(str(e), 120)})")
     text = redact("\n".join(out))

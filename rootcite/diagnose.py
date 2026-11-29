@@ -55,7 +55,7 @@ Rules:
 4. Separate symptoms (errors in callers) from the cause (the service that failed first). A service whose pod is missing, crash-looping, OOMKilled, misconfigured or slow is a stronger cause than one that only reports errors calling others.
 5. Compare config values across services: a service address with an unusual port is a likely bad_config.
 6. If the evidence is not enough, set not_enough_evidence to true, list what data is missing, and do not guess.
-7. Suggest at most one safe next action as a single kubectl command (rollout undo, scale to 1, or set resources). Never suggest deleting namespaces, deployments or data.
+7. Suggest at most one safe next action as a single kubectl command (rollout undo, scale to 1, or set resources) on exactly one deployment written as deployment/<name>, with flags in --flag=value form (e.g. kubectl scale deployment/cartservice --replicas=1). Never suggest deleting namespaces, deployments or data.
 Reply only in the JSON schema provided."""
 
 BASELINE_PROMPT = "Here are the recent logs from a microservices application that is having an incident. What is the root cause? Name the service and the cause type.\n\n"

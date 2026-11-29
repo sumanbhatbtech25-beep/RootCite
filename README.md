@@ -11,7 +11,7 @@ Built for CODERED'26 · Track 1 (Niveus Solutions) · PS 02: AI Incident Investi
 3. **Diagnose** (`rootcite/diagnose.py`) → Gemini returns up to 3 ranked causes in a fixed JSON schema. Every claim must cite evidence IDs.
 4. **Verify** (`rootcite/verify.py`) → every cited ID is checked against the pack. Causes without valid evidence about their service are marked unverified and moved down.
 5. **Review** (`app.py`) → the engineer confirms, corrects or rejects.
-6. **Approve** (`rootcite/actions.py`) → a proposed kubectl fix is allow-listed, dry-run first, and only runs after explicit approval. Delete, exec, drain and `--all` are always blocked.
+6. **Approve** (`rootcite/actions.py`) → a proposed kubectl fix is allow-listed, dry-run first, and only runs after explicit approval. Only `rollout undo/restart`, `scale` and `set resources/env`, the flags `--replicas`, `--limits`, `--requests` and `--to-revision`, and exactly one `deployment/<name>` are accepted; everything else (delete, exec, `--all`, `--context`, selectors) is blocked.
 7. **Postmortem** → evidence-linked Markdown, with a check of how many sentences cite valid evidence.
 8. **Evaluate** (`evaluate.py`) → RootCite vs a baseline (one plain Gemini prompt with raw logs) on the same scenarios: top-1/top-3 accuracy, cause type, time, tokens, estimated cost, and every miss.
 
@@ -75,7 +75,7 @@ For a live demo: `python run_scenario.py crash-cart --keep`, then in the dashboa
 ## Tests
 
 ```powershell
-python -m pytest -q     # 18 tests, no cluster or API key needed
+python -m pytest -q     # 27 tests, no cluster or API key needed
 ```
 
 ## Limitations
@@ -88,3 +88,4 @@ python -m pytest -q     # 18 tests, no cluster or API key needed
 
 - API key only in `.env` (git-ignored). Logs are redacted before they reach Gemini.
 - Only allow-listed kubectl commands can run, after a dry run and explicit approval.
+- The dashboard only listens on this PC (`.streamlit/config.toml`), so nobody on the same network can open it.

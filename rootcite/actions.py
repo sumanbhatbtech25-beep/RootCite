@@ -2,6 +2,7 @@
 
 Only a small allow-list of kubectl commands is accepted. Everything else is blocked.
 """
+import re
 import shlex
 
 from .kube import KubeError, kubectl
@@ -13,7 +14,10 @@ ALLOWED = {
     ("set", "resources"),
     ("set", "env"),
 }
-FORBIDDEN_WORDS = {"delete", "drain", "cordon", "exec", "cp", "replace", "patch", "--force", "--all"}
+# Allow-list, not block-list: any other flag (--all=true, --context, -l, --from, ...) is refused.
+ALLOWED_FLAGS = {"--replicas", "--limits", "--requests", "--to-revision"}
+TARGET = re.compile(r"^(deploy|deployments?)/[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def parse(command: str) -> list[str]:
@@ -43,11 +47,20 @@ def check(command: str) -> tuple[bool, str, list[str]]:
         return False, f"Could not parse command: {e}", []
     if not args:
         return False, "Empty command", []
-    if any(a in FORBIDDEN_WORDS for a in args):
-        return False, "Blocked: destructive or unsafe kubectl verb/flag", args
-    if not any(tuple(args[:len(p)]) == p for p in ALLOWED):
+    verb = next((p for p in ALLOWED if tuple(args[:len(p)]) == p), None)
+    if not verb:
         return False, "Blocked: only rollout undo/restart, scale, set resources and set env are allowed", args
-    return True, "Allowed", args
+    rest = args[len(verb):]
+    if len(rest) > 1 and rest[0] in ("deploy", "deployment", "deployments"):
+        rest = [f"deployment/{rest[1]}", *rest[2:]]   # "deployment x" -> "deployment/x"
+    bad = [a for a in rest if a.startswith("-") and ("=" not in a or a.split("=")[0] not in ALLOWED_FLAGS)]
+    if bad:
+        return False, f"Blocked: flag not allowed: {bad[0]} (use --replicas=, --limits=, --requests=)", args
+    pos = [a for a in rest if not a.startswith("-")]
+    extra_ok = all(verb == ("set", "env") and ENV_ASSIGN.match(a) for a in pos[1:])
+    if not pos or not TARGET.match(pos[0]) or not extra_ok:
+        return False, "Blocked: the command must name exactly one deployment, as deployment/<name>", args
+    return True, "Allowed", [*verb, *rest]
 
 
 def dry_run(command: str) -> str:
