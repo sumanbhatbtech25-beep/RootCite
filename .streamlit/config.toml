@@ -9,20 +9,25 @@ toolbarMode = "minimal"
 [browser]
 gatherUsageStats = false
 
-# Calm dark theme for an ops console: one blue accent, quiet surfaces, smaller headings.
+# Night-shift instrument panel: graphite surfaces, one amber indicator accent,
+# IBM Plex for text and Plex Mono for evidence IDs and figures.
 [theme]
 base = "dark"
-primaryColor = "#4F8CFF"
-backgroundColor = "#0F1217"
-secondaryBackgroundColor = "#181C24"
-textColor = "#E6E8EC"
-borderColor = "#2A303B"
-linkColor = "#7AA7FF"
-baseRadius = "0.6rem"
+primaryColor = "#E8A33D"
+backgroundColor = "#141415"
+secondaryBackgroundColor = "#1C1C1E"
+textColor = "#EDEDED"
+borderColor = "#2A2A2D"
+linkColor = "#E8A33D"
+codeBackgroundColor = "#232325"
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
+baseFontSize = 15
+baseRadius = "0.5rem"
 showWidgetBorder = true
-headingFontSizes = ["1.9rem", "1.35rem", "1.1rem", "1rem"]
-headingFontWeights = [700, 600, 600, 600]
+headingFontSizes = ["1.75rem", "1.25rem", "1.05rem", "0.95rem"]
+headingFontWeights = [500, 500, 500, 500]
 
 [theme.sidebar]
-backgroundColor = "#13161C"
-secondaryBackgroundColor = "#1B2029"
+backgroundColor = "#0F0F10"
+secondaryBackgroundColor = "#19191B"

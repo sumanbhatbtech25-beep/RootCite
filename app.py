@@ -13,6 +13,11 @@ from rootcite.diagnose import GeminiUnavailable, diagnose, postmortem
 from rootcite.kube import KubeError
 
 st.set_page_config(page_title="RootCite", page_icon=":material/troubleshoot:", layout="wide")
+st.markdown("""<style>
+/* White on amber is about 2:1; dark text on amber reads at about 9:1. */
+[data-testid^="stBaseButton-primary"]:not(:disabled), [data-testid^="stBaseButton-primary"]:not(:disabled) * { color: #141415 !important; }
+.stApp { font-variant-numeric: tabular-nums; }
+</style>""", unsafe_allow_html=True)
 
 CAUSE_TYPES = ["crash", "bad_config", "resource_exhaustion", "latency", "dependency_failure", "unknown"]
 STEPS = {"diagnose": "Diagnose", "review": "Review", "fix": "Fix", "postmortem": "Postmortem"}
@@ -34,13 +39,39 @@ def run_label(run_id):
 
 
 def show_evidence(ids, idx):
+    """The cited evidence as one printout block: ID, then the exact line from the pack."""
+    lines = []
     for i in ids:
         it = idx.get(i)
         if it:
-            rep = f" ×{it['count']}" if it.get("count", 1) > 1 else ""
-            st.markdown(f"`{i}` · *{it['kind']}, {it['service']}*{rep}  \n{it['text']}")
+            rep = f"  (seen {it['count']}x)" if it.get("count", 1) > 1 else ""
+            lines.append(f"{i:<16} {it['text']}{rep}")
         else:
-            st.markdown(f"`{i}` :red-badge[not in the evidence pack] rejected by the verifier")
+            lines.append(f"{i:<16} not in the evidence pack, rejected by the verifier")
+    if lines:
+        st.code("\n".join(lines), language=None, wrap_lines=True)
+
+
+def render_cause(cause, idx, top):
+    """A cause with its claims, each followed by the exact evidence lines it cites."""
+    state = ":green-badge[Confirmed]" if cause["status"] == "confirmed" else ":orange-badge[Hypothesis]"
+    ver = (":green-badge[:material/verified: Evidence verified]" if cause["evidence_ok"]
+           else ":red-badge[:material/gpp_maybe: Unverified]")
+    if top:
+        st.caption("Most likely root cause")
+    st.markdown(f"{'##' if top else '####'} {cause['service']} · {cause['cause_type'].replace('_', ' ')}")
+    st.markdown(f"{state} {ver}")
+    st.progress(min(max(cause["confidence"], 0.0), 1.0), text=f"Confidence {cause['confidence']:.0%}")
+    st.write(cause["summary"])
+    if cause.get("verifier_note"):
+        st.caption(cause["verifier_note"])
+    for cl in cause["claims"]:
+        mark = ":green[:material/check_circle:]" if cl["supported"] else ":red[:material/cancel:]"
+        st.markdown(f"{mark} {cl['text']}")
+        if top:
+            show_evidence(cl["evidence_ids"], idx)
+        else:
+            st.markdown(" ".join(f"`{i}`" for i in cl["evidence_ids"]))
 
 
 def needs(step, message):
@@ -165,15 +196,11 @@ status = (":green-badge[Postmortem ready]" if pm else ":green-badge[Reviewed]" i
           else ":blue-badge[Diagnosed]" if result else ":gray-badge[Not diagnosed yet]")
 st.caption(f"Incident · {run_label(run_id)}")
 st.title(pack["alert"])
-st.markdown(status)
-
-m1, m2, m3 = st.columns(3)
-m1.metric("Evidence items", pack["stats"]["items"], border=True)
-m2.metric("Context sent (chars)", f"{pack['stats']['chars'] / 1000:.1f}k", border=True)
-m3.metric("Time window", pack["window"], border=True)
-if pack.get("missing_data"):
-    with st.expander(f"{len(pack['missing_data'])} data gap(s): what RootCite could not read",
-                     icon=":material/warning:"):
+gaps = len(pack.get("missing_data", []))
+st.markdown(f"{status} &nbsp; `{pack['stats']['items']} evidence items` `{pack['stats']['chars'] / 1000:.1f}k chars` "
+            f"`last {pack['window']}`")
+if gaps:
+    with st.expander(f"{gaps} source{'s' if gaps > 1 else ''} RootCite could not read", icon=":material/warning:"):
         for m in pack["missing_data"]:
             st.caption(m)
 
@@ -207,30 +234,22 @@ if step == "diagnose":
     if result:
         d, u = result["diagnosis"], result["usage"]
         v = d["verifier"]
-        a, b, c, e = st.columns(4)
-        a.metric("Claims verified", f"{v['claims_supported']} / {v['claims_total']}", border=True)
-        b.metric("Time", f"{u['seconds']:.1f} s", border=True)
-        c.metric("Tokens in / out", f"{u['input_tokens'] / 1000:.1f}k / {u['output_tokens']}", border=True)
-        e.metric("Est. cost (paid tier)", f"${u['cost_usd']:.3f}", border=True)
+        st.caption(f"{v['claims_supported']} of {v['claims_total']} claims verified · {u['seconds']:.1f} s · "
+                   f"{u['input_tokens'] / 1000:.1f}k in / {u['output_tokens']} out tokens · "
+                   f"${u['cost_usd']:.3f} at paid-tier prices")
         if d.get("not_enough_evidence"):
-            st.warning("Gemini says there is not enough evidence for a confident diagnosis.",
+            st.warning("Gemini says there is not enough evidence for a confident diagnosis",
                        icon=":material/warning:")
 
-        st.subheader("Ranked root causes")
-        for rank, cause in enumerate(d["causes"], start=1):
-            with st.container(border=True):
-                state = ":green-badge[Confirmed]" if cause["status"] == "confirmed" else ":orange-badge[Hypothesis]"
-                ver = (":green-badge[:material/verified: Evidence verified]" if cause["evidence_ok"]
-                       else ":red-badge[:material/gpp_maybe: Unverified]")
-                st.markdown(f"#### {rank}. `{cause['service']}` · {cause['cause_type']}")
-                st.markdown(f"{state} {ver}")
-                st.progress(min(max(cause["confidence"], 0.0), 1.0), text=f"Confidence {cause['confidence']:.0%}")
-                st.write(cause["summary"])
-                if cause.get("verifier_note"):
-                    st.caption(cause["verifier_note"])
-                for cl in cause["claims"]:
-                    with st.expander(cl["text"], icon=":material/check_circle:" if cl["supported"] else ":material/cancel:"):
-                        show_evidence(cl["evidence_ids"], idx)
+        causes = d["causes"]
+        if causes:
+            with st.container(border=True):   # the verdict: the one bright card on the screen
+                render_cause(causes[0], idx, top=True)
+        if len(causes) > 1:
+            with st.expander(f"Other candidates ({len(causes) - 1})", icon=":material/format_list_numbered:"):
+                for rank, cause in enumerate(causes[1:], start=2):
+                    st.markdown(f"**{rank}.**")
+                    render_cause(cause, idx, top=False)
         if d.get("symptoms"):
             with st.expander(f"Symptoms seen in other services ({len(d['symptoms'])})", icon=":material/sensors:"):
                 for sy in d["symptoms"]:
@@ -265,7 +284,7 @@ elif step == "review":
                 review = {"decision": choice, "service": svc, "cause_type": ctype, "note": note}
                 store.save(run_id, "review", review)
                 store.append_log("reviews", {"run": run_id, **review})
-                st.success("Review saved. Next: check the proposed fix.", icon=":material/check:")
+                st.success("Review saved · next, check the proposed fix", icon=":material/check:")
         if review:
             st.caption(f"Saved review: {review['decision']} · {review.get('service')} · "
                        f"{review.get('cause_type')} {('· ' + review['note']) if review.get('note') else ''}")
@@ -278,7 +297,7 @@ elif step == "fix":
     else:
         act = result["diagnosis"].get("proposed_action")
         if not act:
-            st.info("Gemini proposed no action for this incident.", icon=":material/info:")
+            st.info("Gemini proposed no action for this incident", icon=":material/info:")
         else:
             ok, reason, _ = actions.check(act["command"])
             with st.container(border=True):
@@ -295,7 +314,7 @@ elif step == "fix":
                     st.error(str(e))
             if dry_key in st.session_state:
                 st.code(st.session_state[dry_key], language="text")
-            st.markdown("**2. Approve or block.**")
+            st.markdown("**2. Approve or block**")
             approved = st.checkbox("I have read the dry run and approve this change",
                                    disabled=not ok or dry_key not in st.session_state)
             b1, b2, _ = st.columns([1, 1, 2])
@@ -309,7 +328,7 @@ elif step == "fix":
                     st.error(str(e))
             if b2.button("Block", icon=":material/block:", width="stretch"):
                 store.append_log("actions", {"run": run_id, "command": act["command"], "decision": "blocked"})
-                st.info("Blocked. Nothing was changed.", icon=":material/info:")
+                st.info("Blocked · nothing was changed", icon=":material/info:")
         nav_buttons("fix")
 
 # ---------------- step 4: postmortem ----------------
