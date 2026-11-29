@@ -71,7 +71,9 @@ def _client():
     if not config.GEMINI_API_KEY:
         raise GeminiUnavailable("GEMINI_API_KEY is not set. Put it in the .env file.")
     from google import genai
-    return genai.Client(api_key=config.GEMINI_API_KEY)
+    from google.genai import types
+    return genai.Client(api_key=config.GEMINI_API_KEY,
+                        http_options=types.HttpOptions(timeout=config.GEMINI_TIMEOUT_S * 1000))
 
 
 def _cost(model: str, tin: int, tout: int) -> float:
@@ -83,7 +85,7 @@ def call_gemini(model: str, contents: str, system: str | None = None, schema=Non
     """One Gemini call with bounded retries on 429/5xx. Returns text, parsed object and usage."""
     from google.genai import errors, types
     client = _client()
-    cfg = {"temperature": 0}
+    cfg = {"temperature": 0, "thinking_config": types.ThinkingConfig(thinking_level=config.THINKING_LEVEL)}
     if system:
         cfg["system_instruction"] = system
     if schema is not None:
@@ -97,7 +99,8 @@ def call_gemini(model: str, contents: str, system: str | None = None, schema=Non
                 model=model, contents=contents, config=types.GenerateContentConfig(**cfg))
             um = resp.usage_metadata
             tin = getattr(um, "prompt_token_count", 0) or 0
-            tout = getattr(um, "candidates_token_count", 0) or 0
+            # thinking tokens are billed as output, so count them in the cost
+            tout = (getattr(um, "candidates_token_count", 0) or 0) + (getattr(um, "thoughts_token_count", 0) or 0)
             return {
                 "text": resp.text,
                 "parsed": getattr(resp, "parsed", None),
@@ -111,12 +114,15 @@ def call_gemini(model: str, contents: str, system: str | None = None, schema=Non
         except errors.APIError as e:
             last_err = e
             if e.code in (429, 500, 502, 503, 504) and attempt < config.MAX_RETRIES:
-                time.sleep(min(30, 2 ** attempt * 2) + random.random())
+                wait = min(30, 2 ** attempt * 2) + random.random()
+                print(f"Gemini HTTP {e.code} after {time.time() - t0:.1f}s; retry {attempt + 1} in {wait:.0f}s")
+                time.sleep(wait)
                 continue
             break
         except Exception as e:  # network problems
             last_err = e
             if attempt < config.MAX_RETRIES:
+                print(f"Gemini network error after {time.time() - t0:.1f}s ({type(e).__name__}); retrying")
                 time.sleep(2 ** attempt + random.random())
                 continue
             break

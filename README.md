@@ -25,6 +25,8 @@ Built for CODERED'26 · Track 1 (Niveus Solutions) · PS 02: AI Incident Investi
 
 Models are set in `rootcite/config.py` or `.env`. Calls retry at most 3 times with backoff on HTTP 429/5xx, then show a clear "Gemini unavailable" state.
 
+All calls use thinking level `low` (`ROOTCITE_THINKING_LEVEL`); Gemini's default level made even a one-word reply take 24 s or more. Each request is cut off after 60 s and retried, so a stalled call cannot hang the dashboard.
+
 ## Setup on Windows
 
 Needs: Docker Desktop (running), kind, kubectl, Python 3.10+, optionally Helm (for latency faults).
@@ -73,7 +75,7 @@ For a live demo: `python run_scenario.py crash-cart --keep`, then in the dashboa
 ## Tests
 
 ```powershell
-python -m pytest -q     # 17 tests, no cluster or API key needed
+python -m pytest -q     # 18 tests, no cluster or API key needed
 ```
 
 ## Limitations

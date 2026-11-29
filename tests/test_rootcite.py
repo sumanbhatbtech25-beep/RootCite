@@ -170,6 +170,25 @@ def test_diagnose_end_to_end_with_fake_gemini(monkeypatch):
     assert s["top1_service"] and s["top1_type"] and s["top_cause_verified"]
 
 
+def test_call_gemini_retries_timeout_and_counts_thinking(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    def generate_content(model, contents, config):
+        calls.append(config)
+        if len(calls) == 1:
+            raise TimeoutError("stalled request")
+        um = SimpleNamespace(prompt_token_count=100, candidates_token_count=10, thoughts_token_count=50)
+        return SimpleNamespace(text="OK", parsed=None, usage_metadata=um)
+
+    monkeypatch.setattr(dg, "_client", lambda: SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
+    monkeypatch.setattr(dg.time, "sleep", lambda s: None)
+    r = dg.call_gemini("gemini-3.5-flash", "Reply OK")
+    assert r["text"] == "OK" and r["retries"] == 1
+    assert r["output_tokens"] == 60  # thinking tokens are billed as output
+    assert calls[0].thinking_config.thinking_level is not None
+
+
 def test_schema_converts_for_gemini():
     """The Pydantic schema must be accepted by the google-genai SDK."""
     from google.genai import types

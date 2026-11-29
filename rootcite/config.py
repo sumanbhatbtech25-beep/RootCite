@@ -20,6 +20,9 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 DIAGNOSIS_MODEL = os.getenv("ROOTCITE_DIAGNOSIS_MODEL", "gemini-3.5-flash")
 SUMMARY_MODEL = os.getenv("ROOTCITE_SUMMARY_MODEL", "gemini-3.1-flash-lite")
 MAX_RETRIES = 3
+# Gemini 3.x "thinks" before answering; the default level made a one-word reply take 24-110 s.
+THINKING_LEVEL = os.getenv("ROOTCITE_THINKING_LEVEL", "low")   # minimal | low | medium | high
+GEMINI_TIMEOUT_S = 60   # a stalled request is cut off and retried instead of hanging forever
 
 # Paid-tier list prices in USD per 1M tokens, used only to estimate cost per incident.
 # On the free tier your real cost is 0; report both in your results.
