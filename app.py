@@ -305,7 +305,7 @@ elif step == "fix":
                 st.code(f"kubectl {act['command'].removeprefix('kubectl ').strip()}", language="bash")
                 (st.success if ok else st.error)(f"Safety check: {reason}",
                                                   icon=":material/shield:" if ok else ":material/block:")
-            dry_key = f"dry-{run_id}"
+            dry_key = f"dry-{run_id}-{act['command']}"   # a new proposal needs its own dry run
             st.markdown("**1. Dry run** shows what would change, without changing anything.")
             if st.button("Dry run", icon=":material/visibility:", disabled=not ok):
                 try:

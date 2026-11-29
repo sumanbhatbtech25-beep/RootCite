@@ -69,7 +69,8 @@ def dry_run(command: str) -> str:
         raise KubeError(reason)
     if args[0] == "rollout":
         # rollout has no server dry-run; show what would be rolled back instead
-        return kubectl("rollout", "history", *args[2:])
+        # `rollout history` knows --revision, not --to-revision; it then shows the target revision
+        return kubectl("rollout", "history", *(a.replace("--to-revision=", "--revision=") for a in args[2:]))
     return kubectl(*args, "--dry-run=server")
 
 

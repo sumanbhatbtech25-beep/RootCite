@@ -166,7 +166,7 @@ evaluate.py         RootCite vs baseline -> runs/results.csv
 check_setup.py      checks cluster, metrics, Chaos Mesh and Gemini
 rootcite/           collector, diagnose, verify, actions, faults, kube, store, config
 scenarios/          the 12 faults and their known causes
-tests/              python -m pytest -q  (27 tests, no cluster or API key needed)
+tests/              python -m pytest -q  (28 tests, no cluster or API key needed)
 runs/               saved evidence packs and results (git-ignored)
 ```
 

@@ -153,6 +153,13 @@ def test_action_allow_list(cmd, allowed):
     assert "-n" not in args
 
 
+def test_rollout_dry_run_uses_revision_flag(monkeypatch):
+    seen = []
+    monkeypatch.setattr(actions, "kubectl", lambda *a, **k: seen.append(a) or "ok")
+    actions.dry_run("kubectl rollout undo deployment/checkoutservice --to-revision=2")
+    assert seen == [("rollout", "history", "deployment/checkoutservice", "--revision=2")]
+
+
 # ---------- diagnose with a fake Gemini ----------
 
 def test_diagnose_end_to_end_with_fake_gemini(monkeypatch):
