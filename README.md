@@ -5,15 +5,29 @@
 Built for CODERED'26 · Track 1 (Niveus Solutions) · PS 02: AI Incident Investigation for Cloud-Native Systems.
 Team RootCite: Suman Bhat (lead), Ayush Sharma, Mohit Soni.
 
+## The problem
+
+**User:** the on-call engineer (SRE or platform engineer) who gets paged for a microservices shop.
+**Bottleneck:** getting from an alert to a root cause they can trust. The alert usually fires on a symptom: the frontend returns errors, while the broken service is one or two calls away. Logs from a dozen services, events and config have to be read side by side, and every service that calls the broken one looks guilty.
+**Outcome we measure:** whether the top-ranked cause is the right service and fault type, whether its evidence checks out, and the time, tokens and cost to get there, against a plain-prompt baseline.
+
+Grounding in public SRE material:
+
+- Google's SRE book separates *symptoms* (what is broken) from *causes* (why), and asks for alerts on symptoms. That is exactly why the alert rarely names the broken service: [Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/).
+- It describes troubleshooting as forming hypotheses and testing them against evidence, and warns against confusing correlation with causation. RootCite separates *confirmed* from *hypothesis* and makes every claim point at evidence: [Effective Troubleshooting](https://sre.google/sre-book/effective-troubleshooting/).
+- It treats incident handling and blameless postmortems as structured work, which RootCite's review step and evidence-linked postmortem follow: [Managing Incidents](https://sre.google/sre-book/managing-incidents/), [Postmortem Culture](https://sre.google/sre-book/postmortem-culture/).
+
+**Representative scenario:** in `crash-cart`, the alert says "Frontend 5xx errors rising". The frontend logs are full of errors, but the fault is that `cartservice` has 0 replicas. A tool that reads only the loudest logs blames the frontend.
+
 ## Why not just paste logs into a chatbot?
 
 | | Plain chatbot | RootCite |
 | --- | --- | --- |
 | Input | Raw logs, as many as fit | A small, numbered evidence pack: logs, events, config, memory limits, metrics |
 | Answer | Free text | Up to 3 ranked causes in a fixed JSON schema |
-| Proof | None | Every claim cites evidence IDs, and code checks each ID exists and is about that service |
+| Proof | None | Every claim cites evidence IDs; code checks each ID exists and that a cause cites evidence from its own service |
 | Changes to the cluster | You copy-paste a command | Allow-listed kubectl only, dry run first, runs only after you approve |
-| Measured | No | `evaluate.py` scores both on the same 12 faults and lists every miss |
+| Measured | No | `evaluate.py` scores both on the same faults and lists every miss |
 
 ## A real run
 
@@ -140,6 +154,23 @@ In the dashboard, pick the saved run and click **Investigate with Gemini**.
 
 It reports top-1 and top-3 service accuracy, cause-type accuracy, time to diagnosis, tokens, cost per incident and context size. It prints every run with its prediction, so every miss is visible. A failed API call counts as a miss.
 
+**Limits of the baseline we chose:** it has no evidence IDs, so nobody can check what its answer rests on. It has no verifier, so a wrong guess looks as confident as a right one. It has to fit raw logs from 12 services into 60,000 characters, so the broken service's few lines can be cut while healthy services fill the space. It also sees no deployment state, events, config or memory limits, so it cannot see faults that leave little trace in logs, like a service scaled to 0.
+
+### Results so far
+
+Two scenarios scored on 29 Nov 2026 with `gemini-3.5-flash` at thinking level `low`, both methods on the same evidence window:
+
+| Scenario | Method | Predicted | Correct (service · type) | Top cause verified | Time | Tokens in / out | Context | Est. cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| crash-cart | RootCite | cartservice · crash | ✓ · ✓ | ✓ | 3.1 s | 4,815 / 417 | 12.2k chars | $0.011 |
+| crash-cart | Baseline | cartservice · crash | ✓ · ✓ | n/a | 7.4 s | 18,970 / 274 | 45.8k chars | $0.031 |
+| config-checkout-payment | RootCite | checkoutservice · bad_config | ✓ · ✓ | ✓ | 64.8 s* | 5,419 / 375 | 13.6k chars | $0.012 |
+| config-checkout-payment | Baseline | checkoutservice · bad_config | ✓ · ✓ | n/a | 3.7 s | 20,352 / 482 | 47.4k chars | $0.035 |
+
+\* One HTTP 504 from Gemini after 60 s, then a successful retry that took about 3 s.
+
+On these two faults both methods find the right service. RootCite does it with about 4× fewer input tokens and a third of the cost, and its answer comes with checked evidence. Two scenarios are not enough to compare accuracy; the full 12-scenario run is the next step. Costs use paid-tier list prices; on the free tier the real cost is $0.
+
 ## Safety
 
 - The API key lives only in `.env` (git-ignored). Logs are redacted before they reach Gemini.
@@ -169,6 +200,20 @@ scenarios/          the 12 faults and their known causes
 tests/              python -m pytest -q  (32 tests, no cluster or API key needed)
 runs/               saved evidence packs and results (git-ignored)
 ```
+
+## Data provenance
+
+All telemetry is generated by the team on its own laptop. It comes from [Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo) v0.10.7 (Apache 2.0) running on a local kind cluster, with synthetic traffic from the app's own load generator. Faults are injected by `run_scenario.py` from `scenarios/*.yaml`, and latency uses [Chaos Mesh](https://chaos-mesh.org) 2.8.9. No employer, client or production data is used. Logs are redacted (IPs, emails, tokens) before they reach Gemini. Free-tier Gemini requests may be used by Google, so nothing confidential is sent.
+
+## Scope, limitations and known failures
+
+- **Coverage:** 12 scenarios across 4 fault types are scripted. 2 are scored so far (crash and bad_config). The OOM and latency scenarios have not yet been run end to end.
+- **Environment:** a small local cluster with synthetic traffic and one replica per service. This is a test of the method, not a claim of production readiness. Diagnoses stay hypotheses until an engineer confirms them.
+- **Telemetry:** a 10-minute snapshot of deployments, pods, events, config, metrics and error logs. There are no traces yet.
+- **Verifier:** a cause counts as verified only if it cites evidence from its own service. A real cause backed only by its callers' timeout logs, as can happen with latency, will show as unverified.
+- **Access:** evidence collection and approved fixes use the engineer's own kubectl login. A read-only service account for collection is planned.
+- **Known failures seen:** a Gemini HTTP 504 after 60 s (retried), and missing logs for a service with 0 pods (shown as a data gap, not hidden).
+- **Cost:** figures are estimates at paid-tier list prices.
 
 ## License
 
