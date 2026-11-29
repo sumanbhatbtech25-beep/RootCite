@@ -24,27 +24,30 @@ def run_one(s: dict, keep_fault: bool = False) -> str:
     print("Injecting fault...")
     print(" ", faults.inject(s).strip())
     t_inject = time.time()
-    wait = int(s.get("wait_seconds", 120))
-    print(f"Waiting {wait}s for symptoms to appear (the load generator keeps sending traffic)...")
-    time.sleep(wait)
-    print("Collecting evidence pack...")
-    pack = collect(s["alert"])
-    raw = raw_logs_dump()
-    store.save(run_id, "pack", pack)
-    store.save(run_id, "scenario", {k: v for k, v in s.items() if not k.startswith("_")}
-               | {"injected_at_epoch": t_inject})
-    (store.run_dir(run_id) / "raw_logs.txt").write_text(raw, encoding="utf-8")
-    print(f"  {pack['stats']['items']} evidence items, {pack['stats']['chars']} characters "
-          f"(raw logs for baseline: {len(raw)} characters)")
-    if pack["missing_data"]:
-        print("  Missing data:", "; ".join(pack["missing_data"]))
-    if keep_fault:
-        print("Leaving the fault in place (--keep). Run with --reset when done.")
-    else:
-        print("Undoing fault...")
-        print(" ", faults.undo(s).strip())
-        print("Waiting for the shop to recover...")
-        print("  healthy" if faults.wait_healthy(300) else "  still recovering; check `kubectl get pods`")
+    try:
+        wait = int(s.get("wait_seconds", 120))
+        print(f"Waiting {wait}s for symptoms to appear (the load generator keeps sending traffic)...")
+        time.sleep(wait)
+        print("Collecting evidence pack...")
+        pack = collect(s["alert"])
+        raw = raw_logs_dump()
+        store.save(run_id, "pack", pack)
+        store.save(run_id, "scenario", {k: v for k, v in s.items() if not k.startswith("_")}
+                   | {"injected_at_epoch": t_inject})
+        (store.run_dir(run_id) / "raw_logs.txt").write_text(raw, encoding="utf-8")
+        print(f"  {pack['stats']['items']} evidence items, {pack['stats']['chars']} characters "
+              f"(raw logs for baseline: {len(raw)} characters)")
+        if pack["missing_data"]:
+            print("  Missing data:", "; ".join(pack["missing_data"]))
+    finally:
+        # Runs even on Ctrl+C or a failed kubectl call, so the next run starts from a healthy shop.
+        if keep_fault:
+            print("Leaving the fault in place (--keep). Run with --reset when done.")
+        else:
+            print("Undoing fault...")
+            print(" ", faults.undo(s).strip())
+            print("Waiting for the shop to recover...")
+            print("  healthy" if faults.wait_healthy(300) else "  still recovering; check `kubectl get pods`")
     print(f"Saved run: runs/{run_id}")
     return run_id
 

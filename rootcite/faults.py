@@ -5,7 +5,7 @@ from pathlib import Path
 import yaml
 
 from . import config
-from .kube import kubectl, kubectl_apply_file, kubectl_delete_file
+from .kube import kubectl, kubectl_json
 
 
 def load_scenarios() -> list[dict]:
@@ -53,7 +53,7 @@ def inject(s: dict) -> str:
         return kubectl("set", "resources", f"deployment/{target}", f"--limits=memory={s.get('memory_limit', '20Mi')}",
                        f"--requests=memory={s.get('memory_limit', '20Mi')}")
     if t == "latency":
-        return kubectl_apply_file(_chaos_manifest(s))
+        return kubectl("apply", "-f", str(_chaos_manifest(s)))
     raise ValueError(f"Unknown fault type {t}")
 
 
@@ -64,13 +64,12 @@ def undo(s: dict) -> str:
     if t in ("bad_config", "resource_exhaustion"):
         return kubectl("rollout", "undo", f"deployment/{target}")
     if t == "latency":
-        return kubectl_delete_file(_chaos_manifest(s))
+        return kubectl("delete", "-f", str(_chaos_manifest(s)), "--ignore-not-found=true")
     raise ValueError(f"Unknown fault type {t}")
 
 
 def wait_healthy(timeout_s: int = 300) -> bool:
     """Wait until every deployment has its desired replicas available."""
-    from .kube import kubectl_json
     end = time.time() + timeout_s
     while time.time() < end:
         ok = True
@@ -87,13 +86,13 @@ def wait_healthy(timeout_s: int = 300) -> bool:
 
 
 OB_MANIFEST = ("https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/"
-               "main/release/kubernetes-manifests.yaml")
+               "v0.10.7/release/kubernetes-manifests.yaml")   # same version setup_cluster.ps1 installs
 
 
 def reset_all() -> str:
     """Put every service back to Google's original settings and remove chaos experiments."""
     out = []
     for f in config.CHAOS_DIR.glob("*.yaml"):
-        out.append(kubectl_delete_file(f))
+        out.append(kubectl("delete", "-f", str(f), "--ignore-not-found=true"))
     out.append(kubectl("apply", "-f", OB_MANIFEST, timeout=120))
     return "\n".join(out)

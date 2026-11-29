@@ -4,12 +4,13 @@ One incident, four steps: Diagnose -> Review -> Fix -> Postmortem.
 """
 import csv
 import json
+from typing import get_args
 
 import streamlit as st
 
 from rootcite import actions, config, store
 from rootcite.collector import collect, render_pack
-from rootcite.diagnose import GeminiUnavailable, diagnose, postmortem
+from rootcite.diagnose import CauseType, GeminiUnavailable, diagnose, postmortem
 from rootcite.kube import KubeError
 
 st.set_page_config(page_title="RootCite", page_icon=":material/troubleshoot:", layout="wide")
@@ -19,7 +20,7 @@ st.markdown("""<style>
 .stApp { font-variant-numeric: tabular-nums; }
 </style>""", unsafe_allow_html=True)
 
-CAUSE_TYPES = ["crash", "bad_config", "resource_exhaustion", "latency", "dependency_failure", "unknown"]
+CAUSE_TYPES = list(get_args(CauseType))   # one list, defined in diagnose.py
 STEPS = {"diagnose": "Diagnose", "review": "Review", "fix": "Fix", "postmortem": "Postmortem"}
 ORDER = list(STEPS)
 RISK_COLOR = {"low": "green", "medium": "orange", "high": "red"}
@@ -155,7 +156,10 @@ if view.endswith("Evaluation results"):
                     a, b, c = st.columns(3)
                     a.metric("Top-1 accuracy", f"{sum(x['top1_service'] == 'True' for x in r) / n:.0%}")
                     b.metric("Top-3 accuracy", f"{sum(x['top3_service'] == 'True' for x in r) / n:.0%}")
-                    c.metric("Avg time", f"{sum(float(x['seconds']) for x in r) / n:.1f} s")
+                    ok = [x for x in r if not x["error"]]   # failed calls are saved as 0 s; leave them out of time
+                    c.metric("Avg time", f"{sum(float(x['seconds']) for x in ok) / len(ok):.1f} s" if ok else "n/a")
+                    if len(ok) < n:
+                        st.caption(f"{n - len(ok)} failed call{'s' if n - len(ok) > 1 else ''}, counted as misses")
         st.dataframe(data, width="stretch", hide_index=True)
     st.stop()
 

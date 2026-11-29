@@ -9,7 +9,7 @@ import argparse
 import csv
 
 from rootcite import config, store
-from rootcite.diagnose import GeminiUnavailable, baseline, diagnose
+from rootcite.diagnose import baseline, diagnose
 
 
 def score_rootcite(diag: dict, known: dict) -> dict:
@@ -34,6 +34,12 @@ def score_baseline(b: dict, known: dict) -> dict:
         "top_cause_verified": False,  # baseline has no citations to verify
         "support_rate": 0.0,
     }
+
+
+def average(rows: list[dict], key: str) -> float:
+    """Accuracy is averaged over every run (a failure is a miss); time, tokens and cost
+    only over runs that got an answer, so failed calls saved as 0 s and $0 do not flatter a method."""
+    return sum(float(x[key]) for x in rows) / len(rows) if rows else 0.0
 
 
 def main():
@@ -69,7 +75,7 @@ def main():
                 row |= s | {"predicted": pred, **{k: cached["usage"][k] for k in
                             ("input_tokens", "output_tokens", "cost_usd", "seconds", "retries")},
                             "context_chars": cached["context_chars"], "error": ""}
-            except (GeminiUnavailable, Exception) as e:  # every failure is reported as a miss
+            except Exception as e:  # every failure is reported as a miss
                 row |= {"top1_service": False, "top3_service": False, "top1_type": False,
                         "top_cause_verified": False, "support_rate": 0.0, "predicted": "",
                         "input_tokens": 0, "output_tokens": 0, "cost_usd": 0, "seconds": 0,
@@ -88,15 +94,16 @@ def main():
         w.writerows(rows)
 
     print("\nSUMMARY (share of runs)")
-    print(f"{'method':10}{'runs':>6}{'top-1':>8}{'top-3':>8}{'type':>8}{'avg s':>8}{'avg tok in':>12}{'avg $':>10}")
+    print(f"{'method':10}{'runs':>6}{'failed':>8}{'top-1':>8}{'top-3':>8}{'type':>8}{'avg s':>8}"
+          f"{'avg tok in':>12}{'avg $':>10}")
     for method in ("rootcite", "baseline"):
         r = [x for x in rows if x["method"] == method]
         if not r:
             continue
-        n = len(r)
-        avg = lambda k: sum(float(x[k]) for x in r) / n
-        print(f"{method:10}{n:>6}{avg('top1_service'):>8.0%}{avg('top3_service'):>8.0%}"
-              f"{avg('top1_type'):>8.0%}{avg('seconds'):>8.1f}{avg('input_tokens'):>12.0f}{avg('cost_usd'):>10.5f}")
+        ok = [x for x in r if not x["error"]]
+        print(f"{method:10}{len(r):>6}{len(r) - len(ok):>8}{average(r, 'top1_service'):>8.0%}"
+              f"{average(r, 'top3_service'):>8.0%}{average(r, 'top1_type'):>8.0%}{average(ok, 'seconds'):>8.1f}"
+              f"{average(ok, 'input_tokens'):>12.0f}{average(ok, 'cost_usd'):>10.5f}")
     print("\nBy fault type (RootCite top-1):")
     for ft in sorted({x["fault_type"] for x in rows}):
         r = [x for x in rows if x["method"] == "rootcite" and x["fault_type"] == ft]

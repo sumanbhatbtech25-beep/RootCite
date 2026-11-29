@@ -69,7 +69,7 @@ def log_items(service: str, raw_logs: str, prefix: str = "L") -> list[dict]:
         sev, msg = parse_log_line(line)
         if not interesting(sev, msg):
             continue
-        msg = redact(short(msg))
+        msg = short(redact(msg))   # redact first, so a cut cannot shorten a secret below the token rule
         key = NORMALISE.sub("#", msg)
         if key in groups:
             groups[key]["count"] += 1

@@ -30,11 +30,11 @@ kubectl config use-context kind-rootcite
 if ($LASTEXITCODE -ne 0) { Fail "Could not switch kubectl to the rootcite cluster." }
 
 Write-Host "2/5 Deploying Online Boutique (Google's demo shop, ready-made images)..." -ForegroundColor Cyan
-kubectl apply -f https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/main/release/kubernetes-manifests.yaml
+kubectl apply -f https://raw.githubusercontent.com/GoogleCloudPlatform/microservices-demo/v0.10.7/release/kubernetes-manifests.yaml
 if ($LASTEXITCODE -ne 0) { Fail "Could not deploy Online Boutique. Check your internet connection and try again." }
 
 Write-Host "3/5 Installing metrics-server (for CPU/memory evidence)..." -ForegroundColor Cyan
-kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml
 if ($LASTEXITCODE -eq 0) {
     kubectl patch deployment metrics-server -n kube-system --type=json --patch-file metrics-server-patch.json
 } else {
@@ -45,7 +45,7 @@ Write-Host "4/5 Installing Chaos Mesh (for latency faults; needs Helm)..." -Fore
 if (Get-Command helm -ErrorAction SilentlyContinue) {
     helm repo add chaos-mesh https://charts.chaos-mesh.org 2>&1 | Out-Null
     helm repo update 2>&1 | Out-Null
-    helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh -n chaos-mesh --create-namespace `
+    helm upgrade --install chaos-mesh chaos-mesh/chaos-mesh --version 2.8.9 -n chaos-mesh --create-namespace `
         --set chaosDaemon.runtime=containerd --set chaosDaemon.socketPath=/run/containerd/containerd.sock
     if ($LASTEXITCODE -ne 0) { Write-Host "   Chaos Mesh failed (optional; only latency scenarios need it)" -ForegroundColor Yellow }
 } else {

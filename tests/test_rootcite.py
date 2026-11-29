@@ -185,6 +185,45 @@ def test_diagnose_end_to_end_with_fake_gemini(monkeypatch):
     assert s["top1_service"] and s["top1_type"] and s["top_cause_verified"]
 
 
+def test_scoring_wrong_empty_and_baseline():
+    import evaluate
+    known = {"service": "cartservice", "cause_type": "crash"}
+    verifier = {"top_cause_verified": True, "support_rate": 1.0}
+    second = {"diagnosis": {"causes": [{"service": "frontend", "cause_type": "latency"},
+                                       {"service": "cartservice", "cause_type": "crash"}], "verifier": verifier}}
+    s = evaluate.score_rootcite(second, known)
+    assert not s["top1_service"] and s["top3_service"] and not s["top1_type"]
+    empty = evaluate.score_rootcite({"diagnosis": {"causes": [], "verifier": verifier}}, known)
+    assert not empty["top1_service"] and not empty["top3_service"] and not empty["top1_type"]
+    b = evaluate.score_baseline({"answer": {"service": "frontend", "cause_type": "crash"}}, known)
+    assert not b["top1_service"] and not b["top3_service"] and b["top1_type"] and not b["top_cause_verified"]
+
+
+def test_average_skips_failed_runs_for_time():
+    import evaluate
+    rows = [{"seconds": "6.0", "top1_service": True, "error": ""},
+            {"seconds": "0", "top1_service": False, "error": "Gemini unavailable"}]
+    ok = [x for x in rows if not x["error"]]
+    assert evaluate.average(ok, "seconds") == 6.0          # the failed 0 s run does not halve the time
+    assert evaluate.average(rows, "top1_service") == 0.5   # but it still counts as a miss
+    assert evaluate.average([], "seconds") == 0.0
+
+
+def test_run_one_undoes_fault_when_interrupted(monkeypatch):
+    import run_scenario
+    undone = []
+    monkeypatch.setattr(run_scenario.faults, "wait_healthy", lambda *a: True)
+    monkeypatch.setattr(run_scenario.faults, "inject", lambda s: "scaled")
+    monkeypatch.setattr(run_scenario.faults, "undo", lambda s: undone.append(s["id"]) or "scaled")
+
+    def ctrl_c(_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(run_scenario.time, "sleep", ctrl_c)
+    with pytest.raises(KeyboardInterrupt):
+        run_scenario.run_one({"id": "crash-cart", "fault_type": "crash", "target": "cartservice", "alert": "x"})
+    assert undone == ["crash-cart"]
+
+
 def test_raw_logs_dump_gives_every_service_a_share(monkeypatch):
     names = ["adservice", "cartservice", "frontend"]
     monkeypatch.setattr(collector, "kubectl_json", lambda *a: {"items": [{"metadata": {"name": n}} for n in names]})
