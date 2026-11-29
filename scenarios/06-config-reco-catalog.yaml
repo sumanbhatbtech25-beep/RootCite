@@ -1,0 +1,10 @@
+id: config-reco-catalog
+fault_type: bad_config
+target: recommendationservice
+env_var: PRODUCT_CATALOG_SERVICE_ADDR
+bad_value: productcatalogservice:9999
+alert: Product pages show errors in the recommendations section
+wait_seconds: 120
+known_cause:
+  service: recommendationservice
+  cause_type: bad_config

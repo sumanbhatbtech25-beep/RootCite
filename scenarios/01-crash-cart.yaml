@@ -1,0 +1,8 @@
+id: crash-cart
+fault_type: crash
+target: cartservice
+alert: Frontend 5xx errors rising; users report the cart page fails
+wait_seconds: 120
+known_cause:
+  service: cartservice
+  cause_type: crash

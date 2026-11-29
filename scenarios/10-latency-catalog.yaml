@@ -1,0 +1,9 @@
+id: latency-catalog
+fault_type: latency
+target: productcatalogservice
+latency: 2000ms
+alert: Page load times very high across the shop
+wait_seconds: 150
+known_cause:
+  service: productcatalogservice
+  cause_type: latency

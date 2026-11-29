@@ -1,0 +1,8 @@
+id: crash-currency
+fault_type: crash
+target: currencyservice
+alert: Home page errors rising across the shop
+wait_seconds: 120
+known_cause:
+  service: currencyservice
+  cause_type: crash

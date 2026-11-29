@@ -1,0 +1,9 @@
+id: latency-currency
+fault_type: latency
+target: currencyservice
+latency: 2000ms
+alert: Page load times very high; some requests time out
+wait_seconds: 150
+known_cause:
+  service: currencyservice
+  cause_type: latency

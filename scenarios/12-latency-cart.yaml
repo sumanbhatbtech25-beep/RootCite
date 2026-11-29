@@ -1,0 +1,9 @@
+id: latency-cart
+fault_type: latency
+target: cartservice
+latency: 2000ms
+alert: Cart and checkout pages very slow
+wait_seconds: 150
+known_cause:
+  service: cartservice
+  cause_type: latency

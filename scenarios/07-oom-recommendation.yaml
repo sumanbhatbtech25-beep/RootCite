@@ -1,0 +1,9 @@
+id: oom-recommendation
+fault_type: resource_exhaustion
+target: recommendationservice
+memory_limit: 20Mi
+alert: Product pages slow or failing intermittently
+wait_seconds: 120
+known_cause:
+  service: recommendationservice
+  cause_type: resource_exhaustion

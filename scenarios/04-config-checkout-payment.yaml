@@ -1,0 +1,10 @@
+id: config-checkout-payment
+fault_type: bad_config
+target: checkoutservice
+env_var: PAYMENT_SERVICE_ADDR
+bad_value: paymentservice:9999
+alert: Checkout failures rising; orders are not completing
+wait_seconds: 120
+known_cause:
+  service: checkoutservice
+  cause_type: bad_config

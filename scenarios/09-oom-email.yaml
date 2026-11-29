@@ -1,0 +1,9 @@
+id: oom-email
+fault_type: resource_exhaustion
+target: emailservice
+memory_limit: 20Mi
+alert: Order confirmation emails failing after checkout
+wait_seconds: 120
+known_cause:
+  service: emailservice
+  cause_type: resource_exhaustion

@@ -1,0 +1,8 @@
+id: crash-payment
+fault_type: crash
+target: paymentservice
+alert: Checkout failures rising; orders are not completing
+wait_seconds: 120
+known_cause:
+  service: paymentservice
+  cause_type: crash

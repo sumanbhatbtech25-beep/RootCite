@@ -1,0 +1,9 @@
+id: oom-ad
+fault_type: resource_exhaustion
+target: adservice
+memory_limit: 20Mi
+alert: Ads missing on pages; warnings in frontend
+wait_seconds: 120
+known_cause:
+  service: adservice
+  cause_type: resource_exhaustion

@@ -1,0 +1,10 @@
+id: config-frontend-currency
+fault_type: bad_config
+target: frontend
+env_var: CURRENCY_SERVICE_ADDR
+bad_value: currencyservice:9999
+alert: Home page errors rising across the shop
+wait_seconds: 120
+known_cause:
+  service: frontend
+  cause_type: bad_config
