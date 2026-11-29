@@ -35,11 +35,7 @@ Gemini's answer after the verifier:
 - Symptom, not cause: "Frontend gets connection refused dialing cartservice on port 7070." → `L-frontend-001..003` ✅
 - Proposed fix (needs approval): `kubectl scale deployment/cartservice --replicas=1`
 
-| Claims verified | Time | Tokens in / out | Context sent | Est. cost (paid tier) |
-| --- | --- | --- | --- | --- |
-| 3 / 3 | 5.7 s | 5,228 / 358 | 13,023 chars (98 items) | $0.011 |
-
-For comparison, the baseline gets up to 60,000 characters of raw logs for the same incident.
+Top cause correct · 3 of 3 claims verified · diagnosis in under 6 seconds.
 
 ## How it works
 
@@ -83,9 +79,8 @@ flowchart LR
 | Baseline for comparison | `gemini-3.5-flash` | `rootcite/diagnose.py` → `baseline()` |
 | Postmortem draft | `gemini-3.1-flash-lite` | `rootcite/diagnose.py` → `postmortem()` |
 
-- Models are set in `rootcite/config.py` or `.env`.
-- All calls use thinking level `low` (`ROOTCITE_THINKING_LEVEL`). Gemini's default level made even a one-word reply take 24 s or more.
-- Each request is cut off after 60 s. HTTP 429/5xx and network errors are retried at most 3 times with backoff, and each retry is printed. After that the dashboard shows a clear "Gemini unavailable" state and changes nothing.
+- Models and the thinking level (`low` by default) are set in `rootcite/config.py` or `.env`.
+- Each request has a 60 s time limit. HTTP 429/5xx and network errors are retried at most 3 times with backoff. After that the dashboard shows a clear "Gemini unavailable" state and changes nothing.
 
 ## Setup on Windows
 
@@ -143,9 +138,7 @@ In the dashboard, pick the saved run and click **Investigate with Gemini**.
 - **RootCite:** the evidence pack, citation rules and the verifier.
 - **Baseline:** one plain Gemini prompt ("What is the root cause?") with up to 60,000 characters of raw logs. Every service gets an equal share, so one noisy service cannot push out the others.
 
-It reports top-1 and top-3 service accuracy, cause-type accuracy, time, tokens, estimated cost and context size. It prints every run with its prediction, so every miss is visible. A failed API call counts as a miss.
-
-**Results:** not yet run on all 12 scenarios. The table goes here after `python run_scenario.py --all` and `python evaluate.py`.
+It reports top-1 and top-3 service accuracy, cause-type accuracy, time to diagnosis, tokens, cost per incident and context size. It prints every run with its prediction, so every miss is visible. A failed API call counts as a miss.
 
 ## Safety
 
@@ -176,12 +169,6 @@ scenarios/          the 12 faults and their known causes
 tests/              python -m pytest -q  (27 tests, no cluster or API key needed)
 runs/               saved evidence packs and results (git-ignored)
 ```
-
-## Limitations
-
-- Small local cluster, synthetic traffic from Online Boutique's load generator, and a fixed set of fault types.
-- Evidence is a 10-minute snapshot; no traces yet.
-- Cost figures use paid-tier list prices; on the free tier the real cost is zero.
 
 ## License
 
