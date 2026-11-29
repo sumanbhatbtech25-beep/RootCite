@@ -1,3 +1,28 @@
 [server]
 # Only this PC can open the dashboard; it can run approved kubectl changes.
 address = "localhost"
+
+[client]
+# Hide Streamlit's Deploy button and developer menu.
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+# Calm dark theme for an ops console: one blue accent, quiet surfaces, smaller headings.
+[theme]
+base = "dark"
+primaryColor = "#4F8CFF"
+backgroundColor = "#0F1217"
+secondaryBackgroundColor = "#181C24"
+textColor = "#E6E8EC"
+borderColor = "#2A303B"
+linkColor = "#7AA7FF"
+baseRadius = "0.6rem"
+showWidgetBorder = true
+headingFontSizes = ["1.9rem", "1.35rem", "1.1rem", "1rem"]
+headingFontWeights = [700, 600, 600, 600]
+
+[theme.sidebar]
+backgroundColor = "#13161C"
+secondaryBackgroundColor = "#1B2029"

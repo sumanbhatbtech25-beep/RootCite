@@ -1,4 +1,7 @@
-"""RootCite dashboard.  Run:  streamlit run app.py"""
+"""RootCite dashboard.  Run:  streamlit run app.py
+
+One incident, four steps: Diagnose -> Review -> Fix -> Postmortem.
+"""
 import csv
 import json
 
@@ -9,13 +12,25 @@ from rootcite.collector import collect, render_pack
 from rootcite.diagnose import GeminiUnavailable, diagnose, postmortem
 from rootcite.kube import KubeError
 
-st.set_page_config(page_title="RootCite", page_icon="🔎", layout="wide")
+st.set_page_config(page_title="RootCite", page_icon=":material/troubleshoot:", layout="wide")
 
 CAUSE_TYPES = ["crash", "bad_config", "resource_exhaustion", "latency", "dependency_failure", "unknown"]
+STEPS = {"diagnose": "Diagnose", "review": "Review", "fix": "Fix", "postmortem": "Postmortem"}
+ORDER = list(STEPS)
+RISK_COLOR = {"low": "green", "medium": "orange", "high": "red"}
 
 
-def evidence_index(pack):
-    return {it["id"]: it for it in pack["items"]}
+def go(step):
+    st.session_state.step = step
+
+
+def run_label(run_id):
+    """20261129-201820-crash-cart -> crash-cart · 29/11 20:18"""
+    parts = run_id.split("-", 2)
+    if len(parts) < 3 or len(parts[0]) != 8 or len(parts[1]) != 6:
+        return run_id
+    d, t, name = parts
+    return f"{name} · {d[6:8]}/{d[4:6]} {t[:2]}:{t[2:4]}"
 
 
 def show_evidence(ids, idx):
@@ -25,191 +40,77 @@ def show_evidence(ids, idx):
             rep = f" ×{it['count']}" if it.get("count", 1) > 1 else ""
             st.markdown(f"`{i}` · *{it['kind']}, {it['service']}*{rep}  \n{it['text']}")
         else:
-            st.markdown(f"`{i}` ❌ **not in the evidence pack** (rejected by verifier)")
+            st.markdown(f"`{i}` :red-badge[not in the evidence pack] rejected by the verifier")
+
+
+def needs(step, message):
+    """Shown when a step is opened too early: say what to do and offer the button to do it."""
+    st.info(message, icon=":material/info:")
+    st.button(f"Go to {STEPS[step]}", icon=":material/arrow_back:", on_click=go, args=(step,))
+
+
+def nav_buttons(step):
+    """Back / Next under every step, so the whole flow is one click at a time."""
+    i = ORDER.index(step)
+    st.divider()
+    left, _, right = st.columns([1, 2, 1])
+    if i > 0:
+        prev = ORDER[i - 1]
+        left.button(f"Back: {STEPS[prev]}", icon=":material/arrow_back:", on_click=go, args=(prev,),
+                    width="stretch", key=f"back-{step}")
+    if i < len(ORDER) - 1:
+        nxt = ORDER[i + 1]
+        right.button(f"Next: {STEPS[nxt]}", icon=":material/arrow_forward:", icon_position="right",
+                     type="primary", on_click=go, args=(nxt,), width="stretch", key=f"next-{step}")
 
 
 # ---------------- sidebar ----------------
-st.sidebar.title("🔎 RootCite")
-st.sidebar.caption("Evidence-cited incident investigation with Gemini")
-mode = st.sidebar.radio("Investigation source", ["Saved run", "Live: collect now"])
+with st.sidebar:
+    st.markdown("## :material/troubleshoot: RootCite")
+    st.caption("Evidence-cited incident investigation with Gemini")
 
-if mode == "Saved run":
-    runs = store.list_runs()
-    if not runs:
-        st.sidebar.info("No saved runs yet. Use Live mode or `python run_scenario.py crash-cart`.")
+    view = st.radio("View", [":material/search: Investigation", ":material/list_alt: Evidence pack",
+                             ":material/leaderboard: Evaluation results"], label_visibility="collapsed")
+    st.divider()
+
+    mode = st.radio("Incident source", ["Saved run", "Live: collect now"], horizontal=True,
+                    on_change=go, args=("diagnose",))
+    if mode == "Saved run":
+        runs = store.list_runs()
+        if not runs:
+            st.info("No saved runs yet. Run `python run_scenario.py crash-cart` or use Live.")
+        else:
+            st.session_state.run_id = st.selectbox("Incident", runs, format_func=run_label,
+                                                   on_change=go, args=("diagnose",))
     else:
-        st.session_state.run_id = st.sidebar.selectbox("Run", runs)
-else:
-    alert = st.sidebar.text_area("Alert", "Checkout failures rising; orders are not completing")
-    if st.sidebar.button("Collect evidence from the cluster", type="primary"):
-        with st.spinner("Reading pods, events, config, metrics and logs..."):
-            try:
-                pack = collect(alert)
-                run_id = store.new_run_id("live")
-                store.save(run_id, "pack", pack)
-                st.session_state.run_id = run_id
-            except KubeError as e:
-                st.sidebar.error(f"Cluster problem: {e}")
-
-st.sidebar.divider()
-st.sidebar.markdown(f"**Diagnosis model:** `{config.DIAGNOSIS_MODEL}`  \n**Summary model:** `{config.SUMMARY_MODEL}`")
-st.sidebar.markdown("**API key:** " + ("✅ set" if config.GEMINI_API_KEY else "❌ missing (add it to `.env`)"))
-
-run_id = st.session_state.get("run_id")
-tab_inv, tab_ev, tab_res = st.tabs(["Investigation", "Evidence pack", "Evaluation results"])
-
-if not run_id:
-    with tab_inv:
-        st.title("RootCite")
-        st.write("Pick a saved run or collect live evidence from the sidebar to start.")
-else:
-    pack = store.load(run_id, "pack")
-    scen = store.load(run_id, "scenario")
-    idx = evidence_index(pack)
-
-    with tab_inv:
-        st.title("Incident investigation")
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Evidence items", pack["stats"]["items"])
-        c2.metric("Context size", f"{pack['stats']['chars']:,} chars")
-        c3.metric("Window", pack["window"])
-        st.markdown(f"**Alert:** {pack['alert']}")
-        for m in pack.get("missing_data", []):
-            st.warning(f"Missing data: {m}")
-
-        # ---- 1. diagnose ----
-        result = store.load(run_id, "rootcite")
-        if st.button("🔍 Investigate with Gemini", type="primary"):
-            with st.status("Investigating...", expanded=True) as s:
-                st.write("Sending the evidence pack to Gemini with the citation rules...")
+        alert = st.text_area("What is the alert?", "Checkout failures rising; orders are not completing")
+        if st.button("Collect evidence now", type="primary", icon=":material/download:", width="stretch"):
+            with st.spinner("Reading pods, events, config, metrics and logs..."):
                 try:
-                    result = diagnose(pack)
-                    st.write("Checking every cited evidence ID...")
-                    store.save(run_id, "rootcite", result)
-                    s.update(label="Investigation complete", state="complete")
-                except GeminiUnavailable as e:
-                    s.update(label="Gemini unavailable", state="error")
-                    st.error(f"{e}\n\nNothing was changed. Try again in a minute, or check your API key and limits.")
-                except Exception as e:
-                    s.update(label="Investigation failed", state="error")
-                    st.error(f"Unexpected error: {e}")
+                    pack = collect(alert)
+                    run_id = store.new_run_id("live")
+                    store.save(run_id, "pack", pack)
+                    st.session_state.run_id = run_id
+                    go("diagnose")
+                except KubeError as e:
+                    st.error(f"Cluster problem: {e}")
 
-        if result:
-            d, u = result["diagnosis"], result["usage"]
-            v = d["verifier"]
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Claims supported", f"{v['claims_supported']}/{v['claims_total']}")
-            m2.metric("Time", f"{u['seconds']} s")
-            m3.metric("Tokens in / out", f"{u['input_tokens']:,} / {u['output_tokens']:,}")
-            m4.metric("Est. cost (paid tier)", f"${u['cost_usd']:.4f}")
-            if d.get("not_enough_evidence"):
-                st.warning("Gemini says there is not enough evidence for a confident diagnosis.")
+    st.divider()
+    st.caption(f"Diagnosis: `{config.DIAGNOSIS_MODEL}`  \nPostmortem: `{config.SUMMARY_MODEL}`")
+    if config.GEMINI_API_KEY:
+        st.badge("API key set", icon=":material/check:", color="green")
+    else:
+        st.badge("API key missing: add it to .env", icon=":material/error:", color="red")
 
-            st.subheader("Ranked root causes")
-            for rank, c in enumerate(d["causes"], start=1):
-                badge = "🟢 confirmed" if c["status"] == "confirmed" else "🟡 hypothesis"
-                ver = "✅ evidence verified" if c["evidence_ok"] else "⚠️ unverified"
-                with st.container(border=True):
-                    st.markdown(f"### {rank}. `{c['service']}` · {c['cause_type']}")
-                    st.markdown(f"{badge} · {ver} · confidence {c['confidence']:.0%}")
-                    st.progress(min(max(c["confidence"], 0.0), 1.0))
-                    st.write(c["summary"])
-                    if c.get("verifier_note"):
-                        st.caption(c["verifier_note"])
-                    for cl in c["claims"]:
-                        mark = "✅" if cl["supported"] else "❌"
-                        with st.expander(f"{mark} {cl['text']}"):
-                            show_evidence(cl["evidence_ids"], idx)
-            if d.get("symptoms"):
-                with st.expander(f"Symptoms seen in other services ({len(d['symptoms'])})"):
-                    for sy in d["symptoms"]:
-                        st.markdown(f"- {sy['text']} " + " ".join(f"`{i}`" for i in sy["evidence_ids"]))
-            if d.get("missing_data"):
-                st.info("Gemini would like more data: " + "; ".join(d["missing_data"]))
 
-            if scen:
-                kc = scen["known_cause"]
-                hit = d["causes"] and d["causes"][0]["service"] == kc["service"]
-                st.caption(f"Test scenario answer key: `{kc['service']}` · {kc['cause_type']} → "
-                           + ("top-1 correct ✅" if hit else "top-1 miss ❌"))
-
-            # ---- 2. engineer review ----
-            st.subheader("Engineer review")
-            review = store.load(run_id, "review")
-            with st.form("review"):
-                choice = st.radio("Your decision", ["Confirm", "Correct", "Reject"], horizontal=True)
-                svc = st.text_input("Correct service (if correcting)", d["causes"][0]["service"] if d["causes"] else "")
-                ctype = st.selectbox("Correct cause type (if correcting)", CAUSE_TYPES)
-                note = st.text_area("Note")
-                if st.form_submit_button("Save review"):
-                    review = {"decision": choice, "service": svc, "cause_type": ctype, "note": note}
-                    store.save(run_id, "review", review)
-                    store.append_log("reviews", {"run": run_id, **review})
-                    st.success("Review saved.")
-            if review:
-                st.caption(f"Saved review: {review['decision']} · {review.get('service')} · {review.get('note', '')}")
-
-            # ---- 3. proposed action ----
-            st.subheader("Proposed fix (needs your approval)")
-            act = d.get("proposed_action")
-            if not act:
-                st.write("No action proposed.")
-            else:
-                ok, reason, _ = actions.check(act["command"])
-                st.code(f"kubectl {act['command'].removeprefix('kubectl ').strip()}", language="bash")
-                st.write(f"{act['description']} · risk: **{act['risk']}**")
-                (st.success if ok else st.error)(f"Safety check: {reason}")
-                b1, b2, b3 = st.columns(3)
-                if b1.button("Dry run", disabled=not ok):
-                    try:
-                        st.code(actions.dry_run(act["command"]) or "(no output)")
-                    except KubeError as e:
-                        st.error(str(e))
-                approved = st.checkbox("I have read the dry run and approve this change", disabled=not ok)
-                if b2.button("✅ Approve and run", disabled=not (ok and approved)):
-                    try:
-                        out = actions.execute(act["command"])
-                        store.append_log("actions", {"run": run_id, "command": act["command"], "decision": "approved"})
-                        st.success(out or "Done")
-                    except KubeError as e:
-                        st.error(str(e))
-                if b3.button("⛔ Block"):
-                    store.append_log("actions", {"run": run_id, "command": act["command"], "decision": "blocked"})
-                    st.info("Blocked. Nothing was changed.")
-
-            # ---- 4. postmortem ----
-            st.subheader("Postmortem")
-            pm = store.load(run_id, "postmortem")
-            if st.button("📝 Generate evidence-linked postmortem", disabled=review is None):
-                try:
-                    with st.spinner("Writing..."):
-                        pm = postmortem(d, review or {}, pack)
-                        store.save(run_id, "postmortem", pm)
-                except GeminiUnavailable as e:
-                    st.error(str(e))
-            if review is None:
-                st.caption("Save your review first; the postmortem uses it.")
-            if pm:
-                chk = pm["check"]
-                st.caption(f"{chk['with_citation']}/{chk['sentences']} sentences cite evidence · "
-                           f"{chk['invalid_ids']} invalid IDs")
-                st.markdown(pm["markdown"])
-                st.download_button("Download postmortem.md", pm["markdown"], file_name=f"postmortem-{run_id}.md")
-
-    with tab_ev:
-        st.subheader(f"Evidence pack · run {run_id}")
-        q = st.text_input("Filter evidence (service, ID or text)")
-        rows = [it for it in pack["items"]
-                if not q or q.lower() in json.dumps(it).lower()]
-        st.dataframe([{k: it.get(k) for k in ("id", "kind", "service", "count", "text")} for it in rows],
-                     width="stretch", hide_index=True)
-        with st.expander("Exact text sent to Gemini"):
-            st.code(render_pack(pack), language="text")
-
-with tab_res:
+# ---------------- evaluation results (no incident needed) ----------------
+if view.endswith("Evaluation results"):
+    st.title("Evaluation results")
+    st.caption("RootCite vs a plain Gemini prompt on the same faults. Every miss is listed.")
     p = config.RUNS_DIR / "results.csv"
     if not p.exists():
-        st.info("Run `python evaluate.py` after collecting scenario runs to see RootCite vs the baseline here.")
+        st.info("No results yet. Run `python run_scenario.py --all`, then `python evaluate.py`.",
+                icon=":material/info:")
     else:
         with open(p, encoding="utf-8") as f:
             data = list(csv.DictReader(f))
@@ -218,11 +119,220 @@ with tab_res:
             r = [x for x in data if x["method"] == method]
             if r:
                 n = len(r)
-                top1 = sum(x["top1_service"] == "True" for x in r) / n
-                top3 = sum(x["top3_service"] == "True" for x in r) / n
-                secs = sum(float(x["seconds"]) for x in r) / n
-                col.markdown(f"#### {method}")
-                col.metric("Top-1 accuracy", f"{top1:.0%}")
-                col.metric("Top-3 accuracy", f"{top3:.0%}")
-                col.metric("Avg time", f"{secs:.1f} s")
+                with col.container(border=True):
+                    st.subheader("RootCite" if method == "rootcite" else "Baseline")
+                    a, b, c = st.columns(3)
+                    a.metric("Top-1 accuracy", f"{sum(x['top1_service'] == 'True' for x in r) / n:.0%}")
+                    b.metric("Top-3 accuracy", f"{sum(x['top3_service'] == 'True' for x in r) / n:.0%}")
+                    c.metric("Avg time", f"{sum(float(x['seconds']) for x in r) / n:.1f} s")
         st.dataframe(data, width="stretch", hide_index=True)
+    st.stop()
+
+
+run_id = st.session_state.get("run_id")
+if not run_id:
+    st.title("RootCite")
+    st.markdown("Pick an incident in the sidebar, or collect live evidence. Then follow four steps:")
+    for n, (step, text) in enumerate([
+            ("Diagnose", "Gemini ranks the likely causes; every claim cites evidence and is checked."),
+            ("Review", "You confirm, correct or reject the diagnosis."),
+            ("Fix", "A safe kubectl fix: dry run first, nothing runs without your approval."),
+            ("Postmortem", "An evidence-linked write-up you can download.")], start=1):
+        st.markdown(f"**{n}. {step}**: {text}")
+    st.stop()
+
+pack = store.load(run_id, "pack")
+scen = store.load(run_id, "scenario")
+idx = {it["id"]: it for it in pack["items"]}
+result = store.load(run_id, "rootcite")
+review = store.load(run_id, "review")
+pm = store.load(run_id, "postmortem")
+
+# ---------------- evidence pack view ----------------
+if view.endswith("Evidence pack"):
+    st.title("Evidence pack")
+    st.caption(f"{run_label(run_id)} · {pack['stats']['items']} items · window {pack['window']}")
+    q = st.text_input("Filter", placeholder="Service, evidence ID or text, e.g. cartservice or E-001")
+    rows = [it for it in pack["items"] if not q or q.lower() in json.dumps(it).lower()]
+    st.dataframe([{k: it.get(k) for k in ("id", "kind", "service", "count", "text")} for it in rows],
+                 width="stretch", hide_index=True)
+    with st.expander("Exact text sent to Gemini", icon=":material/code:"):
+        st.code(render_pack(pack), language="text")
+    st.stop()
+
+# ---------------- investigation: header ----------------
+status = (":green-badge[Postmortem ready]" if pm else ":green-badge[Reviewed]" if review
+          else ":blue-badge[Diagnosed]" if result else ":gray-badge[Not diagnosed yet]")
+st.caption(f"Incident · {run_label(run_id)}")
+st.title(pack["alert"])
+st.markdown(status)
+
+m1, m2, m3 = st.columns(3)
+m1.metric("Evidence items", pack["stats"]["items"], border=True)
+m2.metric("Context sent (chars)", f"{pack['stats']['chars'] / 1000:.1f}k", border=True)
+m3.metric("Time window", pack["window"], border=True)
+if pack.get("missing_data"):
+    with st.expander(f"{len(pack['missing_data'])} data gap(s): what RootCite could not read",
+                     icon=":material/warning:"):
+        for m in pack["missing_data"]:
+            st.caption(m)
+
+done = {"diagnose": bool(result), "review": bool(review), "fix": False, "postmortem": bool(pm)}
+st.session_state.setdefault("step", "diagnose")
+step = st.segmented_control(
+    "Step", ORDER, required=True, key="step", width="stretch", label_visibility="collapsed",
+    format_func=lambda s: f"{ORDER.index(s) + 1}. {STEPS[s]}" + ("  ✓" if done[s] else ""))
+
+# ---------------- step 1: diagnose ----------------
+if step == "diagnose":
+    if not result:
+        st.markdown("Send the evidence pack to Gemini. It returns up to 3 ranked causes, "
+                    "and RootCite checks every evidence ID it cites.")
+    if st.button("Investigate with Gemini" if not result else "Investigate again", icon=":material/search:",
+                 type="primary" if not result else "secondary"):
+        with st.status("Investigating...", expanded=True) as s:
+            st.write("Sending the evidence pack to Gemini with the citation rules...")
+            try:
+                result = diagnose(pack)
+                st.write("Checking every cited evidence ID...")
+                store.save(run_id, "rootcite", result)
+                s.update(label="Investigation complete", state="complete", expanded=False)
+            except GeminiUnavailable as e:
+                s.update(label="Gemini unavailable", state="error")
+                st.error(f"{e}\n\nNothing was changed. Try again in a minute, or check your API key and limits.")
+            except Exception as e:
+                s.update(label="Investigation failed", state="error")
+                st.error(f"Unexpected error: {e}")
+
+    if result:
+        d, u = result["diagnosis"], result["usage"]
+        v = d["verifier"]
+        a, b, c, e = st.columns(4)
+        a.metric("Claims verified", f"{v['claims_supported']} / {v['claims_total']}", border=True)
+        b.metric("Time", f"{u['seconds']:.1f} s", border=True)
+        c.metric("Tokens in / out", f"{u['input_tokens'] / 1000:.1f}k / {u['output_tokens']}", border=True)
+        e.metric("Est. cost (paid tier)", f"${u['cost_usd']:.3f}", border=True)
+        if d.get("not_enough_evidence"):
+            st.warning("Gemini says there is not enough evidence for a confident diagnosis.",
+                       icon=":material/warning:")
+
+        st.subheader("Ranked root causes")
+        for rank, cause in enumerate(d["causes"], start=1):
+            with st.container(border=True):
+                state = ":green-badge[Confirmed]" if cause["status"] == "confirmed" else ":orange-badge[Hypothesis]"
+                ver = (":green-badge[:material/verified: Evidence verified]" if cause["evidence_ok"]
+                       else ":red-badge[:material/gpp_maybe: Unverified]")
+                st.markdown(f"#### {rank}. `{cause['service']}` · {cause['cause_type']}")
+                st.markdown(f"{state} {ver}")
+                st.progress(min(max(cause["confidence"], 0.0), 1.0), text=f"Confidence {cause['confidence']:.0%}")
+                st.write(cause["summary"])
+                if cause.get("verifier_note"):
+                    st.caption(cause["verifier_note"])
+                for cl in cause["claims"]:
+                    with st.expander(cl["text"], icon=":material/check_circle:" if cl["supported"] else ":material/cancel:"):
+                        show_evidence(cl["evidence_ids"], idx)
+        if d.get("symptoms"):
+            with st.expander(f"Symptoms seen in other services ({len(d['symptoms'])})", icon=":material/sensors:"):
+                for sy in d["symptoms"]:
+                    st.markdown(f"- {sy['text']} " + " ".join(f"`{i}`" for i in sy["evidence_ids"]))
+        if d.get("missing_data"):
+            st.info("Gemini would like more data: " + "; ".join(d["missing_data"]), icon=":material/info:")
+        if scen:
+            kc = scen["known_cause"]
+            hit = d["causes"] and d["causes"][0]["service"] == kc["service"]
+            st.caption(f"Test scenario answer key: `{kc['service']}` · {kc['cause_type']} → "
+                       + ("top-1 correct" if hit else "top-1 miss"))
+        nav_buttons("diagnose")
+
+# ---------------- step 2: review ----------------
+elif step == "review":
+    if not result:
+        needs("diagnose", "Run the diagnosis first. You review Gemini's answer here.")
+    else:
+        d = result["diagnosis"]
+        top = d["causes"][0] if d["causes"] else None
+        if top:
+            st.markdown(f"Gemini's top cause: **`{top['service']}` · {top['cause_type']}** "
+                        f"({top['confidence']:.0%} confidence)")
+        with st.form("review", border=True):
+            choice = st.radio("Your decision", ["Confirm", "Correct", "Reject"], horizontal=True)
+            c1, c2 = st.columns(2)
+            svc = c1.text_input("Service (change it if correcting)", top["service"] if top else "")
+            ctype = c2.selectbox("Cause type (change it if correcting)", CAUSE_TYPES,
+                                 index=CAUSE_TYPES.index(top["cause_type"]) if top and top["cause_type"] in CAUSE_TYPES else 0)
+            note = st.text_area("Note (optional)")
+            if st.form_submit_button("Save review", type="primary", icon=":material/save:"):
+                review = {"decision": choice, "service": svc, "cause_type": ctype, "note": note}
+                store.save(run_id, "review", review)
+                store.append_log("reviews", {"run": run_id, **review})
+                st.success("Review saved. Next: check the proposed fix.", icon=":material/check:")
+        if review:
+            st.caption(f"Saved review: {review['decision']} · {review.get('service')} · "
+                       f"{review.get('cause_type')} {('· ' + review['note']) if review.get('note') else ''}")
+        nav_buttons("review")
+
+# ---------------- step 3: fix ----------------
+elif step == "fix":
+    if not result:
+        needs("diagnose", "Run the diagnosis first. It proposes the fix you approve here.")
+    else:
+        act = result["diagnosis"].get("proposed_action")
+        if not act:
+            st.info("Gemini proposed no action for this incident.", icon=":material/info:")
+        else:
+            ok, reason, _ = actions.check(act["command"])
+            with st.container(border=True):
+                st.markdown(f"{act['description']}  \n:{RISK_COLOR.get(act['risk'], 'gray')}-badge[Risk: {act['risk']}]")
+                st.code(f"kubectl {act['command'].removeprefix('kubectl ').strip()}", language="bash")
+                (st.success if ok else st.error)(f"Safety check: {reason}",
+                                                  icon=":material/shield:" if ok else ":material/block:")
+            dry_key = f"dry-{run_id}"
+            st.markdown("**1. Dry run** shows what would change, without changing anything.")
+            if st.button("Dry run", icon=":material/visibility:", disabled=not ok):
+                try:
+                    st.session_state[dry_key] = actions.dry_run(act["command"]) or "(no output)"
+                except KubeError as e:
+                    st.error(str(e))
+            if dry_key in st.session_state:
+                st.code(st.session_state[dry_key], language="text")
+            st.markdown("**2. Approve or block.**")
+            approved = st.checkbox("I have read the dry run and approve this change",
+                                   disabled=not ok or dry_key not in st.session_state)
+            b1, b2, _ = st.columns([1, 1, 2])
+            if b1.button("Approve and run", type="primary", icon=":material/play_arrow:",
+                         disabled=not (ok and approved), width="stretch"):
+                try:
+                    out = actions.execute(act["command"])
+                    store.append_log("actions", {"run": run_id, "command": act["command"], "decision": "approved"})
+                    st.success(out or "Done", icon=":material/check:")
+                except KubeError as e:
+                    st.error(str(e))
+            if b2.button("Block", icon=":material/block:", width="stretch"):
+                store.append_log("actions", {"run": run_id, "command": act["command"], "decision": "blocked"})
+                st.info("Blocked. Nothing was changed.", icon=":material/info:")
+        nav_buttons("fix")
+
+# ---------------- step 4: postmortem ----------------
+else:
+    if not result:
+        needs("diagnose", "Run the diagnosis first.")
+    elif review is None:
+        needs("review", "Save your review first. The postmortem is written from it.")
+    else:
+        if st.button("Generate postmortem" if not pm else "Write it again", icon=":material/description:",
+                     type="primary" if not pm else "secondary"):
+            try:
+                with st.spinner("Writing the postmortem..."):
+                    pm = postmortem(result["diagnosis"], review, pack)
+                    store.save(run_id, "postmortem", pm)
+            except GeminiUnavailable as e:
+                st.error(str(e))
+        if pm:
+            chk = pm["check"]
+            st.caption(f"{chk['with_citation']} of {chk['sentences']} sentences cite evidence · "
+                       f"{chk['invalid_ids']} invalid IDs")
+            st.download_button("Download postmortem.md", pm["markdown"], file_name=f"postmortem-{run_id}.md",
+                               icon=":material/download:")
+            with st.container(border=True):
+                st.markdown(pm["markdown"])
+        nav_buttons("postmortem")
