@@ -26,8 +26,30 @@ ORDER = list(STEPS)
 RISK_COLOR = {"low": "green", "medium": "orange", "high": "red"}
 
 
+VIEWS = [":material/search: Investigation", ":material/folder_open: All reports",
+         ":material/list_alt: Evidence pack", ":material/leaderboard: Evaluation results"]
+
+
 def go(step):
     st.session_state.step = step
+
+
+def read_log(name):
+    """Rows of runs/<name>.jsonl (the review and fix-decision logs)."""
+    p = config.RUNS_DIR / f"{name}.jsonl"
+    if not p.exists():
+        return []
+    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def open_report(rows):
+    """Row picked in All reports: open that incident at step 1."""
+    picked = st.session_state.reports_table.selection.rows
+    if picked:
+        st.session_state.mode = "Saved run"
+        st.session_state.run_pick = rows[picked[0]]["run_id"]
+        st.session_state.view = VIEWS[0]
+        go("diagnose")
 
 
 def run_label(run_id):
@@ -101,19 +123,18 @@ with st.sidebar:
     st.markdown("## :material/troubleshoot: RootCite")
     st.caption("Evidence-cited incident investigation with Gemini")
 
-    view = st.radio("View", [":material/search: Investigation", ":material/list_alt: Evidence pack",
-                             ":material/leaderboard: Evaluation results"], label_visibility="collapsed")
+    view = st.radio("View", VIEWS, key="view", label_visibility="collapsed")
     st.divider()
 
-    mode = st.radio("Incident source", ["Saved run", "Live: collect now"], horizontal=True,
+    mode = st.radio("Incident source", ["Saved run", "Live: collect now"], horizontal=True, key="mode",
                     on_change=go, args=("diagnose",))
     if mode == "Saved run":
         runs = store.list_runs()
         if not runs:
             st.info("No saved runs yet. Run `python run_scenario.py crash-cart` or use Live.")
         else:
-            st.session_state.run_id = st.selectbox("Incident", runs, format_func=run_label,
-                                                   on_change=go, args=("diagnose",))
+            st.selectbox("Incident", runs, format_func=run_label, key="run_pick", on_change=go, args=("diagnose",))
+            st.session_state.run_id = st.session_state.run_pick
     else:
         alert = st.text_area("What is the alert?", "Checkout failures rising; orders are not completing")
         if st.button("Collect evidence now", type="primary", icon=":material/download:", width="stretch"):
@@ -133,6 +154,42 @@ with st.sidebar:
         st.badge("API key set", icon=":material/check:", color="green")
     else:
         st.badge("API key missing: add it to .env", icon=":material/error:", color="red")
+
+
+# ---------------- all reports (no incident needed) ----------------
+if view.endswith("All reports"):
+    st.title("All reports")
+    st.caption("Every saved incident and what was done with it. Select a row to open it.")
+    decisions = read_log("actions")
+    rows = []
+    for rid in store.list_runs():
+        pk, sc, rc = store.load(rid, "pack"), store.load(rid, "scenario"), store.load(rid, "rootcite")
+        bl, rv = store.load(rid, "baseline"), store.load(rid, "review")
+        top = rc["diagnosis"]["causes"][0] if rc and rc["diagnosis"]["causes"] else None
+        fixes = [a["decision"] for a in decisions if a.get("run") == rid]
+        rows.append({
+            "Incident": run_label(rid),
+            "Alert": pk["alert"],
+            "Answer key": f"{sc['known_cause']['service']} · {sc['known_cause']['cause_type']}" if sc else "live",
+            "RootCite": f"{top['service']} · {top['cause_type']}" if top else "no cause found" if rc else "not diagnosed",
+            "Verified": rc["diagnosis"]["verifier"]["top_cause_verified"] if rc else None,
+            "Baseline": f"{bl['answer']['service']} · {bl['answer']['cause_type']}" if bl else "",
+            "Review": rv["decision"] if rv else "",
+            "Fix": fixes[-1] if fixes else "",
+            "Postmortem": bool(store.load(rid, "postmortem")),
+            "run_id": rid,
+        })
+    if not rows:
+        st.info("No saved runs yet. Run `python run_scenario.py crash-cart`.", icon=":material/info:")
+    else:
+        st.dataframe(rows, key="reports_table", on_select=lambda: open_report(rows), selection_mode="single-row",
+                     hide_index=True, width="stretch", column_config={"run_id": None})
+    reviews = read_log("reviews")
+    with st.expander(f"Review log ({len(reviews)})", icon=":material/rate_review:"):
+        st.dataframe(reviews, hide_index=True, width="stretch") if reviews else st.caption("No reviews saved yet")
+    with st.expander(f"Fix decisions log ({len(decisions)})", icon=":material/gavel:"):
+        st.dataframe(decisions, hide_index=True, width="stretch") if decisions else st.caption("No fixes approved or blocked yet")
+    st.stop()
 
 
 # ---------------- evaluation results (no incident needed) ----------------
@@ -193,6 +250,11 @@ if view.endswith("Evidence pack"):
                  width="stretch", hide_index=True)
     with st.expander("Exact text sent to Gemini", icon=":material/code:"):
         st.code(render_pack(pack), language="text")
+    raw_path = config.RUNS_DIR / run_id / "raw_logs.txt"
+    if raw_path.exists():
+        raw = raw_path.read_text(encoding="utf-8")
+        with st.expander(f"Raw logs given to the baseline ({len(raw) / 1000:.1f}k chars)", icon=":material/article:"):
+            st.code(raw, language=None)
     st.stop()
 
 # ---------------- investigation: header ----------------
@@ -265,6 +327,12 @@ if step == "diagnose":
             hit = d["causes"] and d["causes"][0]["service"] == kc["service"]
             st.caption(f"Test scenario answer key: `{kc['service']}` · {kc['cause_type']} → "
                        + ("top-1 correct" if hit else "top-1 miss"))
+        bl = store.load(run_id, "baseline")
+        if bl:
+            with st.expander(f"Baseline answer: {bl['answer']['service']} · {bl['answer']['cause_type']}",
+                             icon=":material/compare_arrows:"):
+                st.caption("One plain Gemini prompt with the raw logs, no evidence IDs and no verifier")
+                st.write(bl["answer"]["explanation"])
         nav_buttons("diagnose")
 
 # ---------------- step 2: review ----------------
@@ -333,6 +401,10 @@ elif step == "fix":
             if b2.button("Block", icon=":material/block:", width="stretch"):
                 store.append_log("actions", {"run": run_id, "command": act["command"], "decision": "blocked"})
                 st.info("Blocked · nothing was changed", icon=":material/info:")
+        history = [a for a in read_log("actions") if a.get("run") == run_id]
+        if history:
+            st.caption("Decisions for this incident: "
+                       + " · ".join(f"{a['decision']} `{a['command']}`" for a in history))
         nav_buttons("fix")
 
 # ---------------- step 4: postmortem ----------------

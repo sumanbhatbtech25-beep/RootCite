@@ -2,7 +2,7 @@
 
 Gemini's answer is never shown as-is. Every claim is checked against the evidence pack:
 - cited IDs must exist in the pack,
-- the cited items must mention the service the claim is about (for causes),
+- a cause must cite at least one item from its own service, not only callers that mention it,
 - a cause with no valid evidence is marked unsupported and moved down.
 """
 import re
@@ -32,12 +32,13 @@ def verify(diag: dict, pack: dict) -> dict:
         total += len(claims)
         supported += sum(c["supported"] for c in claims)
         cited = {i for c in claims for i in c["valid_ids"]}
-        mentions_service = any(
-            idx[i]["service"] == cause["service"] or cause["service"] in idx[i]["text"] for i in cited)
-        ok = any(c["supported"] for c in claims) and mentions_service
+        # Evidence must come from the service itself (its deployment, config, pods, events, metrics or logs).
+        # A caller's log that only names it, like "dial paymentservice:9999 refused", is a symptom, not proof.
+        own_evidence = any(idx[i]["service"] == cause["service"] for i in cited)
+        ok = any(c["supported"] for c in claims) and own_evidence
         causes.append({**cause, "claims": claims, "evidence_ok": ok,
                        "verifier_note": "" if ok else
-                       "No valid evidence about this service was cited; treat as unverified."})
+                       "No evidence from this service itself was cited; treat as unverified."})
     # verified causes first, keep Gemini's order inside each group
     causes.sort(key=lambda c: not c["evidence_ok"])
     out["causes"] = causes

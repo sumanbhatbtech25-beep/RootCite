@@ -2,6 +2,7 @@
 
     python evaluate.py            # uses cached answers where they exist
     python evaluate.py --force    # call Gemini again for every run
+    python evaluate.py RUN_ID ...  # score only these runs (rewrites runs/results.csv with just them)
 
 Writes runs/results.csv and prints a summary. Failed runs count as misses.
 """
@@ -46,13 +47,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--only", choices=["rootcite", "baseline"], default=None)
+    ap.add_argument("runs", nargs="*", help="score only these run ids (default: every saved run)")
     a = ap.parse_args()
 
     rows = []
-    for run_id in sorted(store.list_runs()):
+    for run_id in sorted(a.runs or store.list_runs()):
         scen = store.load(run_id, "scenario")
         if not scen:
-            continue  # live runs without a known cause are not scored
+            print(f"skipped {run_id}: no scenario answer key (live run or wrong id)")
+            continue
         pack = store.load(run_id, "pack")
         known = scen["known_cause"]
         raw_path = config.RUNS_DIR / run_id / "raw_logs.txt"

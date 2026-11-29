@@ -118,6 +118,23 @@ def test_verifier_accepts_valid_and_flags_invalid():
     assert out["verifier"]["claims_supported"] == 3 and out["verifier"]["claims_total"] == 4
 
 
+def test_verifier_rejects_cause_backed_only_by_a_callers_log():
+    pack = {"items": [
+        {"id": "L-checkoutservice-001", "kind": "log", "service": "checkoutservice", "count": 3,
+         "text": "failed to charge card: dial tcp paymentservice:9999: connection refused"},
+        {"id": "C-checkoutservice-PAYMENT_SERVICE_ADDR", "kind": "config", "service": "checkoutservice",
+         "count": 1, "text": "checkoutservice env PAYMENT_SERVICE_ADDR=paymentservice:9999"}]}
+    claim = {"text": "checkout cannot reach payment", "evidence_ids": ["L-checkoutservice-001"]}
+    wrong = {"service": "paymentservice", "cause_type": "crash", "status": "hypothesis", "confidence": 0.6,
+             "summary": "payment is down", "claims": [claim]}
+    right = {"service": "checkoutservice", "cause_type": "bad_config", "status": "confirmed", "confidence": 0.8,
+             "summary": "wrong port", "claims": [{"text": "port 9999", "evidence_ids": ["C-checkoutservice-PAYMENT_SERVICE_ADDR"]}]}
+    out = verify({"causes": [wrong, right], "symptoms": []}, pack)
+    assert [c["service"] for c in out["causes"]] == ["checkoutservice", "paymentservice"]   # verified moves up
+    assert out["causes"][1]["evidence_ok"] is False
+    assert verify({"causes": [{**wrong, "service": ""}], "symptoms": []}, pack)["causes"][0]["evidence_ok"] is False
+
+
 def test_postmortem_citation_check():
     pack = make_pack()
     md = ("# Postmortem\nThe cart service had zero replicas so carts failed [D-cartservice].\n"
